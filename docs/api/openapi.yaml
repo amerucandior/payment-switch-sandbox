@@ -1,0 +1,716 @@
+openapi: 3.1.0
+info:
+  title: Payment Switch Sandbox API
+  version: 1.0.0
+  description: >-
+    100% synthetic-data regulated payment switch reference API supporting
+    idempotent payment submission, integer minor-unit double-entry ledger
+    accounting, Store-and-Forward (SAF) dead-letter operations, dual-mode
+    synthetic mTLS + HMAC-SHA256 settlement callbacks, and EOD clearing CSV
+    reconciliation.
+  license:
+    name: MIT
+servers:
+  - url: http://localhost:8080
+    description: Local development and Docker Compose HTTP endpoint (proxy-header mTLS mode)
+  - url: https://localhost:8443
+    description: Local synthetic mTLS HTTPS endpoint (mtls Spring profile)
+
+tags:
+  - name: Payments
+    description: Originating Merchant transfer intake and status inquiry
+  - name: Callbacks
+    description: Synthetic Acquirer signed async settlement callback intake
+  - name: AdminSAF
+    description: Clearing Operator SAF Dead-Letter Queue inspection and replay
+  - name: AdminTransfers
+    description: Clearing Operator suspense-hold resolution
+  - name: AdminReconciliation
+    description: Clearing Operator End-of-Day clearing CSV reconciliation
+
+paths:
+  /v1/payments:
+    post:
+      tags: [Payments]
+      operationId: submitPaymentTransfer
+      summary: Submit a payment transfer idempotently
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitPaymentRequest'
+      responses:
+        '202':
+          description: Payment transfer accepted and queued for SAF forwarding (or exact idempotent replay)
+          headers:
+            X-Request-ID:
+              schema: { type: string }
+            Location:
+              schema: { type: string, format: uri }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentTransferResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/payments/{transferId}:
+    get:
+      tags: [Payments]
+      operationId: getPaymentTransfer
+      summary: Retrieve status and ledger summary for a merchant-owned transfer
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TransferIdPath'
+        - $ref: '#/components/parameters/RequestIdHeader'
+      responses:
+        '200':
+          description: Transfer details for the authenticated originating merchant
+          headers:
+            X-Request-ID:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentTransferResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/callbacks/acquirer:
+    post:
+      tags: [Callbacks]
+      operationId: receiveAcquirerCallback
+      summary: Receive a signed async settlement or decline callback from the Synthetic Acquirer
+      description: >-
+        Requires dual-mode synthetic mTLS identity verification (real TLS X.509
+        peer certificate under the mtls profile, or allowlisted
+        X-Client-Cert-Fingerprint and X-Client-Cert-Subject headers under
+        proxy-header mode), plus valid HMAC-SHA256 signature over
+        timestamp.nonce.rawBody, timestamp within +/- 300s, and unique nonce.
+      parameters:
+        - name: X-Signature
+          in: header
+          required: true
+          description: Lowercase hex HMAC-SHA256 over "{X-Timestamp}.{X-Nonce}.{rawRequestBody}"
+          schema: { type: string, minLength: 64, maxLength: 64 }
+        - name: X-Timestamp
+          in: header
+          required: true
+          description: Unix epoch seconds (must be within +/- 300 seconds of server clock)
+          schema: { type: integer, format: int64 }
+        - name: X-Nonce
+          in: header
+          required: true
+          description: Unique per-callback cryptographic nonce for replay defense
+          schema: { type: string, minLength: 8, maxLength: 128 }
+        - name: X-Client-Cert-Fingerprint
+          in: header
+          required: false
+          description: Required in proxy-header mTLS mode; ignored when TLS peer certificate is present
+          schema: { type: string }
+        - name: X-Client-Cert-Subject
+          in: header
+          required: false
+          description: Required in proxy-header mTLS mode; ignored when TLS peer certificate is present
+          schema: { type: string }
+        - $ref: '#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcquirerCallbackRequest'
+      responses:
+        '200':
+          description: Callback processed or deduplicated idempotently
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallbackAckResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/admin/saf/dlq:
+    get:
+      tags: [AdminSAF]
+      operationId: listDeadLetterSafMessages
+      summary: List DEAD_LETTERED SAF outbox messages (Clearing Operator only)
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+        - $ref: '#/components/parameters/RequestIdHeader'
+      responses:
+        '200':
+          description: Paginated list of dead-lettered SAF outbox messages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SafDlqPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/admin/saf/dlq/{messageId}/replay:
+    post:
+      tags: [AdminSAF]
+      operationId: replayDeadLetterSafMessage
+      summary: Replay a DEAD_LETTERED SAF message whose transfer is in SUSPENSE_HOLD
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: messageId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OperatorReplayRequest'
+      responses:
+        '202':
+          description: SAF message reset to PENDING for dispatch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SafDlqItemResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/admin/transfers/{transferId}/resolve:
+    post:
+      tags: [AdminTransfers]
+      operationId: resolveSuspenseTransfer
+      summary: Explicitly settle or reverse a transfer held in SUSPENSE_HOLD
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TransferIdPath'
+        - $ref: '#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveSuspenseRequest'
+      responses:
+        '200':
+          description: Transfer transitioned out of SUSPENSE_HOLD with balanced clearing or reversal journal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentTransferResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/admin/reconciliation/batches:
+    post:
+      tags: [AdminReconciliation]
+      operationId: triggerDropDirReconciliation
+      summary: Trigger EOD clearing reconciliation for a CSV file in the configured SFTP-drop directory
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TriggerReconciliationRequest'
+      responses:
+        '200':
+          description: Idempotent replay of an already processed clearing CSV file digest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClearingBatchResponse'
+        '201':
+          description: New EOD clearing batch processed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClearingBatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/admin/reconciliation/batches/upload:
+    post:
+      tags: [AdminReconciliation]
+      operationId: uploadClearingCsvReconciliation
+      summary: Upload a synthetic EOD clearing CSV file and reconcile immediately
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, settlementDate]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                settlementDate:
+                  type: string
+                  format: date
+                  example: '2026-12-29'
+      responses:
+        '200':
+          description: Idempotent replay of an already processed clearing CSV file digest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClearingBatchResponse'
+        '201':
+          description: Uploaded CSV reconciled into a new ClearingBatch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClearingBatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/admin/reconciliation/batches/{batchId}:
+    get:
+      tags: [AdminReconciliation]
+      operationId: getClearingBatch
+      summary: Retrieve reconciliation summary and classified discrepancies for a ClearingBatch
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: batchId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/RequestIdHeader'
+      responses:
+        '200':
+          description: Clearing batch summary and discrepancy list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClearingBatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Scoped synthetic API key (hashed with SHA-256 server-side) resolving MERCHANT or OPERATOR role.
+
+  parameters:
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Caller-generated unique key scoped to (merchantId, endpoint, key)
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        example: 'idem-synth-0001'
+    RequestIdHeader:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: Optional client correlation identifier echoed in responses and structured logs
+      schema:
+        type: string
+        maxLength: 128
+    TransferIdPath:
+      name: transferId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    CurrencyCode:
+      type: string
+      enum: [KES, USD, EUR]
+
+    PaymentTransferStatus:
+      type: string
+      enum: [ACCEPTED, FORWARDED, SETTLED, DECLINED, REVERSED, SUSPENSE_HOLD]
+
+    SafOutboxStatus:
+      type: string
+      enum: [PENDING, IN_PROGRESS, DELIVERED, RETRY_SCHEDULED, FAILED_PERMANENT, DEAD_LETTERED]
+
+    ClearingBatchStatus:
+      type: string
+      enum: [INGESTED, PROCESSING, RECONCILED_CLEAN, RECONCILED_WITH_DISCREPANCIES, FAILED]
+
+    DiscrepancyType:
+      type: string
+      enum: [MISSING_DOWNSTREAM, ORPHAN_DOWNSTREAM, AMOUNT_MISMATCH, CURRENCY_MISMATCH, STATUS_MISMATCH]
+
+    SubmitPaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [amountMinor, currency, beneficiaryCode, beneficiaryAccount, reference]
+      properties:
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 125000
+          description: Strictly positive integer minor units (e.g. cents)
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          example: 'KES'
+        beneficiaryCode:
+          type: string
+          minLength: 2
+          maxLength: 32
+          example: 'SYNTH-BANK-01'
+        beneficiaryAccount:
+          type: string
+          minLength: 4
+          maxLength: 34
+          example: 'SYNTH-ACCT-0042'
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: 'INV-SYNTH-2026-0001'
+
+    PaymentTransferResponse:
+      type: object
+      required: [transferId, merchantId, amountMinor, currency, status, beneficiaryCode, reference, createdAt, updatedAt]
+      properties:
+        transferId: { type: string, format: uuid }
+        merchantId: { type: string, format: uuid }
+        amountMinor: { type: integer, format: int64 }
+        currency: { $ref: '#/components/schemas/CurrencyCode' }
+        status: { $ref: '#/components/schemas/PaymentTransferStatus' }
+        beneficiaryCode: { type: string }
+        beneficiaryAccountMasked: { type: string, example: '****0042' }
+        reference: { type: string }
+        acquirerReference: { type: ['string', 'null'] }
+        failureReason: { type: ['string', 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    AcquirerCallbackRequest:
+      type: object
+      additionalProperties: false
+      required: [providerEventId, transferId, outcome, amountMinor, currency]
+      properties:
+        providerEventId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          example: 'acq-evt-9001'
+        transferId:
+          type: string
+          format: uuid
+        outcome:
+          type: string
+          enum: [SETTLED, DECLINED]
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        acquirerReference:
+          type: ['string', 'null']
+          maxLength: 128
+        reason:
+          type: ['string', 'null']
+          maxLength: 255
+
+    CallbackAckResponse:
+      type: object
+      required: [providerEventId, transferId, transferStatus, duplicate]
+      properties:
+        providerEventId: { type: string }
+        transferId: { type: string, format: uuid }
+        transferStatus: { $ref: '#/components/schemas/PaymentTransferStatus' }
+        duplicate: { type: boolean }
+
+    SafDlqItemResponse:
+      type: object
+      required: [messageId, transferId, status, attemptCount, maxAttempts, replayCount, createdAt]
+      properties:
+        messageId: { type: string, format: uuid }
+        transferId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/SafOutboxStatus' }
+        attemptCount: { type: integer }
+        maxAttempts: { type: integer }
+        replayCount: { type: integer }
+        lastErrorCode: { type: ['string', 'null'] }
+        lastOperatorReason: { type: ['string', 'null'] }
+        nextAttemptAt: { type: ['string', 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+
+    SafDlqPageResponse:
+      type: object
+      required: [items, limit, offset, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SafDlqItemResponse'
+        limit: { type: integer }
+        offset: { type: integer }
+        total: { type: integer, format: int64 }
+
+    OperatorReplayRequest:
+      type: object
+      additionalProperties: false
+      required: [operatorReason]
+      properties:
+        operatorReason:
+          type: string
+          minLength: 5
+          maxLength: 255
+          example: 'Synthetic acquirer outage cleared; operator replaying SAF message'
+
+    ResolveSuspenseRequest:
+      type: object
+      additionalProperties: false
+      required: [resolution, operatorReason]
+      properties:
+        resolution:
+          type: string
+          enum: [SETTLE, REVERSE]
+        operatorReason:
+          type: string
+          minLength: 5
+          maxLength: 255
+        externalReference:
+          type: ['string', 'null']
+          maxLength: 128
+
+    TriggerReconciliationRequest:
+      type: object
+      additionalProperties: false
+      required: [fileName, settlementDate]
+      properties:
+        fileName:
+          type: string
+          minLength: 1
+          maxLength: 128
+          example: 'eod-clearing-2026-12-29.csv'
+        settlementDate:
+          type: string
+          format: date
+          example: '2026-12-29'
+
+    ReconciliationDiscrepancyResponse:
+      type: object
+      required: [discrepancyId, type, detail]
+      properties:
+        discrepancyId: { type: string, format: uuid }
+        transferId: { type: ['string', 'null'], format: uuid }
+        acquirerReference: { type: ['string', 'null'] }
+        type: { $ref: '#/components/schemas/DiscrepancyType' }
+        expectedAmountMinor: { type: ['integer', 'null'], format: int64 }
+        actualAmountMinor: { type: ['integer', 'null'], format: int64 }
+        expectedCurrency: { type: ['string', 'null'] }
+        actualCurrency: { type: ['string', 'null'] }
+        detail: { type: string }
+
+    ClearingBatchResponse:
+      type: object
+      required: [batchId, settlementDate, fileName, fileSha256, status, totalRecords, matchedCount, discrepancyCount, duplicateBatch, discrepancies, createdAt]
+      properties:
+        batchId: { type: string, format: uuid }
+        settlementDate: { type: string, format: date }
+        fileName: { type: string }
+        fileSha256: { type: string }
+        status: { $ref: '#/components/schemas/ClearingBatchStatus' }
+        totalRecords: { type: integer }
+        matchedCount: { type: integer }
+        discrepancyCount: { type: integer }
+        duplicateBatch: { type: boolean }
+        discrepancies:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReconciliationDiscrepancyResponse'
+        createdAt: { type: string, format: date-time }
+
+    ProblemDetail:
+      type: object
+      required: [type, title, status, detail, instance, reason_code]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: 'https://switch-sandbox.local/errors/insufficient-funds'
+        title:
+          type: string
+          example: 'Insufficient Merchant Operating Funds'
+        status:
+          type: integer
+          example: 422
+        detail:
+          type: string
+          example: 'Available balance is below the requested transfer amount.'
+        instance:
+          type: string
+          example: '/v1/payments'
+        reason_code:
+          type: string
+          example: 'INSUFFICIENT_FUNDS'
+        requestId:
+          type: string
+          example: 'req-01941234-5678-7000-8000-000000000001'
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, code, message]
+            properties:
+              field: { type: string }
+              code: { type: string }
+              message: { type: string }
+
+  responses:
+    BadRequest:
+      description: Malformed request syntax or schema validation failure
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    Unauthorized:
+      description: Missing or invalid authentication credentials, mTLS identity, or HMAC signature
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    Forbidden:
+      description: Authenticated caller lacks required role
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    NotFound:
+      description: Resource does not exist or is masked due to merchant ownership scoping
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    Conflict:
+      description: State transition violation, in-flight idempotency lock, replayed nonce, or CAS conflict
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    UnprocessableEntity:
+      description: Syntactically valid payload violates a domain invariant
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    InternalServerError:
+      description: Unexpected server error (sanitized RFC 7807 envelope)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
