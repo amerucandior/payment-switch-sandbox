@@ -10,6 +10,7 @@ import dev.mwirigi.switchsandbox.shared.AuthenticatedPrincipal;
 import dev.mwirigi.switchsandbox.shared.DomainException;
 import dev.mwirigi.switchsandbox.shared.ReasonCode;
 import dev.mwirigi.switchsandbox.shared.Sha256Util;
+import dev.mwirigi.switchsandbox.shared.SwitchMetrics;
 import dev.mwirigi.switchsandbox.shared.SwitchProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,6 +32,7 @@ class DefaultReconciliationService implements ReconciliationService {
     private final JdbcReconciliationRepository repository;
     private final PaymentTransitionService paymentTransitionService;
     private final SwitchProperties properties;
+    private final SwitchMetrics metrics;
     private final Clock clock;
 
     DefaultReconciliationService(
@@ -38,12 +40,14 @@ class DefaultReconciliationService implements ReconciliationService {
             JdbcReconciliationRepository repository,
             PaymentTransitionService paymentTransitionService,
             SwitchProperties properties,
+            SwitchMetrics metrics,
             Clock clock
     ) {
         this.dropDirectoryAdapter = dropDirectoryAdapter;
         this.repository = repository;
         this.paymentTransitionService = paymentTransitionService;
         this.properties = properties;
+        this.metrics = metrics;
         this.clock = clock;
     }
 
@@ -103,6 +107,7 @@ class DefaultReconciliationService implements ReconciliationService {
         log.info("domain_event=clearing_batch.reconciled batchId={} status={} matched={} discrepancies={}",
                 saved.batchId(), saved.status(), saved.matchedCount(), saved.discrepancyCount());
         if (saved.discrepancyCount() > 0) {
+            saved.discrepancies().forEach(d -> metrics.recordReconDiscrepancy(d.type().name()));
             log.warn("domain_event=reconciliation_discrepancy.raised batchId={} count={}",
                     saved.batchId(), saved.discrepancyCount());
         }

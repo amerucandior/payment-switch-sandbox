@@ -48,14 +48,22 @@ class SftpDropDirectoryAdapter {
         }
 
         try {
-            long size = Files.size(candidate);
+            Path realRoot = dropRoot.toRealPath();
+            Path realCandidate = candidate.toRealPath();
+            if (!realCandidate.startsWith(realRoot) || !realCandidate.getParent().equals(realRoot)) {
+                throw DomainException.unprocessable(
+                        ReasonCode.INVALID_CLEARING_FILE,
+                        "Clearing file real path escapes configured drop directory."
+                );
+            }
+            long size = Files.size(realCandidate);
             if (size > maxFileBytes) {
                 throw DomainException.unprocessable(
                         ReasonCode.INVALID_CLEARING_FILE,
                         "Clearing CSV exceeds maximum allowed size."
                 );
             }
-            return Files.readAllBytes(candidate);
+            return Files.readAllBytes(realCandidate);
         } catch (IOException ex) {
             throw DomainException.unprocessable(
                     ReasonCode.INVALID_CLEARING_FILE,

@@ -8,6 +8,7 @@ import dev.mwirigi.switchsandbox.shared.AuthenticatedPrincipal;
 import dev.mwirigi.switchsandbox.shared.DomainException;
 import dev.mwirigi.switchsandbox.shared.ReasonCode;
 import dev.mwirigi.switchsandbox.shared.Sha256Util;
+import dev.mwirigi.switchsandbox.shared.SwitchMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -24,15 +25,18 @@ class DefaultPaymentIntakeService implements PaymentIntakeService {
     private final IdempotencyLockService idempotencyLockService;
     private final PaymentIntakeTransactionHelper transactionHelper;
     private final ObjectMapper objectMapper;
+    private final SwitchMetrics metrics;
 
     DefaultPaymentIntakeService(
             IdempotencyLockService idempotencyLockService,
             PaymentIntakeTransactionHelper transactionHelper,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            SwitchMetrics metrics
     ) {
         this.idempotencyLockService = idempotencyLockService;
         this.transactionHelper = transactionHelper;
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
     }
 
     @Override
@@ -66,6 +70,7 @@ class DefaultPaymentIntakeService implements PaymentIntakeService {
                     "A request with this Idempotency-Key is currently in progress."
             );
             case IdempotencyLockService.CompletedReplay replay -> {
+                metrics.recordPaymentSubmitted(command.money().currency(), "replayed");
                 PaymentTransferView view = objectMapper.readValue(replay.responseBody(), PaymentTransferView.class);
                 yield new SubmitPaymentResult(view, true);
             }
@@ -74,10 +79,12 @@ class DefaultPaymentIntakeService implements PaymentIntakeService {
                     PaymentTransferView view = transactionHelper.executeAtomicReserveAndEnqueue(
                             merchantId, acquired.recordId(), command
                     );
+                    metrics.recordPaymentSubmitted(command.money().currency(), "accepted");
                     log.info("domain_event=payment_transfer.accepted transferId={} merchantId={} currency={} amountMinor={}",
                             view.transferId(), merchantId, view.currency(), view.amountMinor());
                     yield new SubmitPaymentResult(view, false);
                 } catch (RuntimeException ex) {
+                    metrics.recordPaymentSubmitted(command.money().currency(), "rejected");
                     idempotencyLockService.releaseOnFailure(acquired.recordId());
                     throw ex;
                 }

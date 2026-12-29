@@ -10,6 +10,7 @@ import dev.mwirigi.switchsandbox.shared.CurrencyCode;
 import dev.mwirigi.switchsandbox.shared.DomainException;
 import dev.mwirigi.switchsandbox.shared.ReasonCode;
 import dev.mwirigi.switchsandbox.shared.Sha256Util;
+import dev.mwirigi.switchsandbox.shared.SwitchMetrics;
 import dev.mwirigi.switchsandbox.shared.SwitchProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
@@ -135,6 +136,7 @@ class DefaultCallbackProcessingService implements CallbackProcessingService {
     private final ObjectMapper objectMapper;
     private final Validator validator;
     private final CallbackTransactionalApplier transactionalApplier;
+    private final SwitchMetrics metrics;
 
     DefaultCallbackProcessingService(
             MtlsIdentityVerifier mtlsIdentityVerifier,
@@ -142,7 +144,8 @@ class DefaultCallbackProcessingService implements CallbackProcessingService {
             Clock clock,
             ObjectMapper objectMapper,
             Validator validator,
-            CallbackTransactionalApplier transactionalApplier
+            CallbackTransactionalApplier transactionalApplier,
+            SwitchMetrics metrics
     ) {
         this.mtlsIdentityVerifier = mtlsIdentityVerifier;
         this.properties = properties;
@@ -150,6 +153,7 @@ class DefaultCallbackProcessingService implements CallbackProcessingService {
         this.objectMapper = objectMapper;
         this.validator = validator;
         this.transactionalApplier = transactionalApplier;
+        this.metrics = metrics;
     }
 
     @Override
@@ -190,8 +194,10 @@ class DefaultCallbackProcessingService implements CallbackProcessingService {
         }
 
         String payloadSha256 = Sha256Util.sha256Hex(rawBody);
-        return transactionalApplier.applyVerifiedCallback(
+        CallbackAckView ack = transactionalApplier.applyVerifiedCallback(
                 payload, nonce.trim(), timestampEpoch, payloadSha256, certIdentity
         );
+        metrics.recordCallback(ack.duplicate() ? "duplicate" : payload.outcome().name().toLowerCase());
+        return ack;
     }
 }

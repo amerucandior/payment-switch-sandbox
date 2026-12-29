@@ -6,6 +6,7 @@ import dev.mwirigi.switchsandbox.payment.PaymentTransitionService;
 import dev.mwirigi.switchsandbox.saf.BackoffCalculator;
 import dev.mwirigi.switchsandbox.saf.SafOutboxStateMachine;
 import dev.mwirigi.switchsandbox.saf.SafOutboxStatus;
+import dev.mwirigi.switchsandbox.shared.SwitchMetrics;
 import dev.mwirigi.switchsandbox.shared.SwitchProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,17 +27,20 @@ class SafOutcomeFinalizer {
     private final JdbcSafOutboxRepository repository;
     private final PaymentTransitionService paymentTransitionService;
     private final SwitchProperties properties;
+    private final SwitchMetrics metrics;
     private final Clock clock;
 
     SafOutcomeFinalizer(
             JdbcSafOutboxRepository repository,
             PaymentTransitionService paymentTransitionService,
             SwitchProperties properties,
+            SwitchMetrics metrics,
             Clock clock
     ) {
         this.repository = repository;
         this.paymentTransitionService = paymentTransitionService;
         this.properties = properties;
+        this.metrics = metrics;
         this.clock = clock;
     }
 
@@ -63,12 +67,14 @@ class SafOutcomeFinalizer {
                 SafOutboxStateMachine.requireTransition(message.status(), SafOutboxStatus.DELIVERED);
                 paymentTransitionService.markForwarded(message.transferId(), ack.acquirerReference());
                 repository.markDelivered(message.id(), newAttempt, now);
+                metrics.recordSafDispatch("delivered");
             }
             case AcquirerGateway.PermanentRejection reject -> {
                 SafOutboxStateMachine.requireTransition(message.status(), SafOutboxStatus.FAILED_PERMANENT);
                 paymentTransitionService.declineAndReverseTransfer(
                         message.transferId(), reject.errorCode() + ": " + reject.detail());
                 repository.markFailedPermanent(message.id(), newAttempt, reject.errorCode(), now);
+                metrics.recordSafDispatch("failed_permanent");
             }
             case AcquirerGateway.TransientFailure transientFailure -> {
                 if (newAttempt >= message.maxAttempts()) {
@@ -78,6 +84,8 @@ class SafOutcomeFinalizer {
                             "SAF retries exhausted (" + newAttempt + "): " + transientFailure.errorCode()
                     );
                     repository.markDeadLettered(message.id(), newAttempt, transientFailure.errorCode(), now);
+                    metrics.recordSafDispatch("dead_lettered");
+                    metrics.recordSafDeadLettered();
                     log.warn("domain_event=saf_outbox_message.dead_lettered messageId={} transferId={} error={}",
                             message.id(), message.transferId(), transientFailure.errorCode());
                 } else {
@@ -90,6 +98,7 @@ class SafOutcomeFinalizer {
                     repository.scheduleRetry(
                             message.id(), newAttempt, now.plusMillis(delayMs), transientFailure.errorCode(), now
                     );
+                    metrics.recordSafDispatch("retry_scheduled");
                 }
             }
         }
