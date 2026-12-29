@@ -1,6 +1,8 @@
 package dev.mwirigi.switchsandbox;
 
 import com.github.f4b6a3.uuid.UuidCreator;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import dev.mwirigi.switchsandbox.ledger.LedgerService;
 import dev.mwirigi.switchsandbox.shared.CurrencyCode;
 import dev.mwirigi.switchsandbox.shared.Money;
@@ -13,20 +15,32 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.UUID;
 
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 "switch.saf.enabled=false",
+                "switch.saf.base-backoff-ms=10",
+                "switch.saf.max-backoff-ms=50",
                 "switch.seed.enabled=false"
         }
 )
 @ActiveProfiles("test")
 public abstract class PostgresTestBase {
+
+    protected static final String TEST_HMAC_SECRET =
+            "synthetic-dev-hmac-secret-do-not-use-in-prod-0123456789abcdef";
+    protected static final String TEST_CERT_FINGERPRINT = "SHA256:SYNTHETIC-ACQUIRER-CERT-FP-01";
+    protected static final String TEST_CERT_SUBJECT = "CN=synthetic-acquirer.switch-sandbox.local";
 
     @ServiceConnection
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17")
@@ -34,8 +48,26 @@ public abstract class PostgresTestBase {
             .withUsername("switch_test")
             .withPassword("switch_test_pass");
 
+    protected static final WireMockServer WIREMOCK = new WireMockServer(
+            WireMockConfiguration.options().dynamicPort()
+    );
+
+    protected static final Path TEST_DROP_DIR;
+
     static {
         POSTGRES.start();
+        WIREMOCK.start();
+        try {
+            TEST_DROP_DIR = Files.createTempDirectory("switch-sftp-drop-test-");
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to create temp SFTP drop dir", e);
+        }
+    }
+
+    @DynamicPropertySource
+    static void registerDynamicProperties(DynamicPropertyRegistry registry) {
+        registry.add("switch.acquirer.base-url", () -> "http://localhost:" + WIREMOCK.port());
+        registry.add("switch.reconciliation.drop-dir", () -> TEST_DROP_DIR.toAbsolutePath().toString());
     }
 
     @LocalServerPort
@@ -51,6 +83,7 @@ public abstract class PostgresTestBase {
 
     @BeforeEach
     void initBase() {
+        WIREMOCK.resetAll();
         http = RestClient.builder()
                 .baseUrl("http://localhost:" + port)
                 .requestFactory(new JdkClientHttpRequestFactory())

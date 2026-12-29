@@ -6,7 +6,7 @@ target/
 # Local environment and generated synthetic certificates
 .env
 .env.local
-certs/
+certs/*
 !certs/.gitkeep
 
 # Local SFTP drop runtime files
