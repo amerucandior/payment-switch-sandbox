@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:17
+    image: docker.io/library/postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-payment_switch}
       POSTGRES_USER: ${POSTGRES_USER:-switch_app}
@@ -12,13 +12,27 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /var/run/postgresql:rw,noexec,nosuid,size=16m
     volumes:
       - pg_data:/var/lib/postgresql/data
 
   wiremock:
-    image: wiremock/wiremock:3.13.0
+    image: docker.io/wiremock/wiremock:3.13.0@sha256:8d9a0330e4de2f9e2035fc290df0a370ac7c2a92072a6c8752a42597310edb09
     ports:
       - "8089:8080"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
     volumes:
       - ./wiremock/mappings:/home/wiremock/mappings:ro
     healthcheck:
@@ -51,6 +65,15 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4318}
     ports:
       - "8080:8080"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 768m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
     volumes:
       - ./sftp-drop:/data/sftp-drop:ro
     healthcheck:
@@ -60,24 +83,41 @@ services:
       retries: 20
 
   jaeger:
-    image: jaegertracing/all-in-one:1.63
+    image: docker.io/jaegertracing/all-in-one:1.63.0@sha256:fd5697c37ba041a91cfca1d62621d32cdeb2041c0febc2f1579e5bac6f21e34b
     profiles: ["observability"]
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
     ports:
       - "16686:16686"
       - "4318:4318"
 
   prometheus:
-    image: prom/prometheus:v3.2.1
+    image: docker.io/prom/prometheus:v3.2.1@sha256:6927e0919a144aa7616fd0137d4816816d42f6b816de3af269ab065250859a62
     profiles: ["observability"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /prometheus:rw,noexec,nosuid,size=256m
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports:
       - "9090:9090"
 
   grafana:
-    image: grafana/grafana:11.5.2
+    image: docker.io/grafana/grafana:11.5.2@sha256:8b37a2f028f164ce7b9889e1765b9d6ee23fec80f871d156fbf436d6198d32b7
     profiles: ["observability"]
     depends_on:
       - prometheus
@@ -86,6 +126,15 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-synthetic-grafana-pass}
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /var/lib/grafana:rw,noexec,nosuid,size=128m
     volumes:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
     ports:
