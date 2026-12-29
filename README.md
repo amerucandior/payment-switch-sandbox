@@ -32,6 +32,7 @@ flowchart LR
 - [End-to-End Request Flows](docs/architecture/request-flows.md)
 - [OpenAPI 3.1 Contract](docs/api/openapi.yaml)
 - [Physical PostgreSQL Schema](docs/data/schema.md) and [Migrations Rollback Runbook](docs/data/migrations-rollback.md)
+- [Security Policy](SECURITY.md), [STRIDE Threat Model](docs/security/stride-threat-model.md), and [Compliance & Traceability Control Mapping](docs/security/control-mapping.md)
 - Architecture Decision Records:
   - [ADR-0001: Modular Monolith on Java 25, Spring Boot 4, JdbcClient, and Flyway](docs/adr/0001-modular-monolith-java25-jdbc-flyway.md)
   - [ADR-0002: PostgreSQL Transactional Outbox and SAF Worker Over Kafka](docs/adr/0002-postgres-transactional-outbox-saf-over-kafka.md)
@@ -128,9 +129,20 @@ OTEL_TRACING_ENABLED=true docker compose --profile observability up --build
 | `POST /v1/admin/reconciliation/batches/upload` | `OPERATOR` (`X-API-Key`) | Upload and reconcile an EOD clearing CSV file |
 | `GET /v1/admin/reconciliation/batches/{batchId}` | `OPERATOR` (`X-API-Key`) | Retrieve clearing batch summary and classified discrepancies |
 
+## Security, Threat Model & Supply Chain
+
+- **Security Policy & Disclosure**: [SECURITY.md](SECURITY.md) covers synthetic-data scope boundaries, private vulnerability reporting, and key/certificate rotation expectations.
+- **Code-Grounded STRIDE Threat Model**: [docs/security/stride-threat-model.md](docs/security/stride-threat-model.md) maps `TB-1`..`TB-7` threats to exact Java classes, Flyway SQL constraints, integration tests, and explicit residual risks (`R-01`..`R-06`).
+- **Compliance & Traceability Mapping**: [docs/security/control-mapping.md](docs/security/control-mapping.md) maps implemented controls and explicit production gaps against the Kenya Data Protection Act (2019), PCI-DSS v4.0 architectural concepts, and ISO 20022 traceability primitives (`UETR`, `EndToEndId`, `pacs.008`, `pacs.002`, `camt.053`), with zero certification claim.
+- **CycloneDX SBOM Generation**: `./mvnw -B package -DskipTests` produces a runtime/compile CycloneDX JSON SBOM at `target/bom.json` via `org.cyclonedx:cyclonedx-maven-plugin:2.9.3`.
+- **Container & CI Supply-Chain Hardening**:
+  - [Dockerfile](Dockerfile) extracts Spring Boot layers onto SHA256-digest-pinned `eclipse-temurin:25-jre-alpine`, runs as explicit non-root UID/GID `10001` (`switch`), and includes OCI labels and OOM exit guards.
+  - [compose.yaml](compose.yaml) pins every container image by multi-arch SHA256 digest and enforces `read_only: true`, `tmpfs` `/tmp` (`noexec,nosuid`), `cap_drop: ["ALL"]`, `security_opt: ["no-new-privileges:true"]`, and `pids_limit`.
+  - [ci.yml](.github/workflows/ci.yml) pins every GitHub Action to a verified 40-char commit SHA, uploads `target/bom.json`, and runs Trivy filesystem, secret, misconfiguration, and container image scans; [dependabot.yml](.github/dependabot.yml) monitors Maven, Docker, and GitHub Actions weekly.
+
 ## CI Workflow Note
 
-[ci.yml](.github/workflows/ci.yml) runs `./mvnw -B test-compile test` and `./mvnw -B package -DskipTests` on Java 25 (`temurin`). Both commands are verified green locally; remote GitHub Actions execution is pending GitHub account Actions billing clearance.
+[ci.yml](.github/workflows/ci.yml) runs `./mvnw -B test-compile test`, `./mvnw -B package -DskipTests` (with CycloneDX SBOM upload), and Trivy filesystem + container image scans on Java 25 (`temurin`). Maven tests, CycloneDX SBOM generation, and hardened container builds are verified green locally; remote GitHub Actions execution is pending GitHub account Actions billing clearance.
 
 ## License
 
