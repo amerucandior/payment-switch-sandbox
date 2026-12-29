@@ -1,0 +1,92 @@
+spring:
+  application:
+    name: payment-switch-sandbox
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${SWITCH_DB_URL:jdbc:postgresql://localhost:5432/payment_switch}
+    username: ${SWITCH_DB_USER:switch_app}
+    password: ${SWITCH_DB_PASSWORD:synthetic_local_db_pass}
+    hikari:
+      pool-name: switch-hikari
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 3000
+      idle-timeout: 300000
+      max-lifetime: 1800000
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    validate-on-migrate: true
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+  error:
+    include-stacktrace: never
+    include-message: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when_authorized
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+  tracing:
+    enabled: ${OTEL_TRACING_ENABLED:false}
+    sampling:
+      probability: 1.0
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
+
+switch:
+  saf:
+    enabled: ${SWITCH_SAF_ENABLED:true}
+    poll-interval-ms: ${SWITCH_SAF_POLL_INTERVAL_MS:250}
+    batch-size: ${SWITCH_SAF_BATCH_SIZE:20}
+    max-attempts: ${SWITCH_SAF_MAX_ATTEMPTS:5}
+    base-backoff-ms: ${SWITCH_SAF_BASE_BACKOFF_MS:1000}
+    max-backoff-ms: ${SWITCH_SAF_MAX_BACKOFF_MS:16000}
+    lease-seconds: ${SWITCH_SAF_LEASE_SECONDS:30}
+  acquirer:
+    base-url: ${SWITCH_ACQUIRER_BASE_URL:http://localhost:8089}
+    connect-timeout-ms: ${SWITCH_ACQUIRER_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${SWITCH_ACQUIRER_READ_TIMEOUT_MS:5000}
+  callback:
+    hmac-secret: ${SWITCH_CALLBACK_HMAC_SECRET:synthetic-dev-hmac-secret-do-not-use-in-prod-0123456789abcdef}
+    replay-window-seconds: ${SWITCH_CALLBACK_REPLAY_WINDOW_SECONDS:300}
+    mtls-mode: ${SWITCH_CALLBACK_MTLS_MODE:PROXY_HEADER}
+    allowed-cert-fingerprints:
+      - ${SWITCH_CALLBACK_ALLOWED_CERT_FINGERPRINTS:SHA256:SYNTHETIC-ACQUIRER-CERT-FP-01}
+    allowed-cert-subjects:
+      - ${SWITCH_CALLBACK_ALLOWED_CERT_SUBJECTS:CN=synthetic-acquirer.switch-sandbox.local}
+  reconciliation:
+    drop-dir: ${SWITCH_RECON_DROP_DIR:./sftp-drop}
+    max-file-bytes: 10485760
+  seed:
+    enabled: ${SWITCH_SEED_ENABLED:false}

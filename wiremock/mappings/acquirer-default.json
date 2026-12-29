@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "POST",
+    "urlPath": "/acquirer/transfers"
+  },
+  "response": {
+    "status": 202,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "status": "ACCEPTED",
+      "acquirerReference": "SYNTH-ACQ-REF-DEFAULT"
+    }
+  }
+}

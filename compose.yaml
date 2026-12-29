@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-payment_switch}
+      POSTGRES_USER: ${POSTGRES_USER:-switch_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-synthetic_local_db_pass}
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-switch_app} -d ${POSTGRES_DB:-payment_switch}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+  wiremock:
+    image: wiremock/wiremock:3.13.0
+    ports:
+      - "8089:8080"
+    volumes:
+      - ./wiremock/mappings:/home/wiremock/mappings:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/__admin/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  switch:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      wiremock:
+        condition: service_healthy
+    environment:
+      SWITCH_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-payment_switch}
+      SWITCH_DB_USER: ${POSTGRES_USER:-switch_app}
+      SWITCH_DB_PASSWORD: ${POSTGRES_PASSWORD:-synthetic_local_db_pass}
+      SWITCH_ACQUIRER_BASE_URL: http://wiremock:8080
+      SWITCH_CALLBACK_HMAC_SECRET: ${SWITCH_CALLBACK_HMAC_SECRET:-synthetic-dev-hmac-secret-do-not-use-in-prod-0123456789abcdef}
+      SWITCH_CALLBACK_MTLS_MODE: ${SWITCH_CALLBACK_MTLS_MODE:-PROXY_HEADER}
+      SWITCH_CALLBACK_ALLOWED_CERT_FINGERPRINTS: ${SWITCH_CALLBACK_ALLOWED_CERT_FINGERPRINTS:-SHA256:SYNTHETIC-ACQUIRER-CERT-FP-01}
+      SWITCH_CALLBACK_ALLOWED_CERT_SUBJECTS: ${SWITCH_CALLBACK_ALLOWED_CERT_SUBJECTS:-CN=synthetic-acquirer.switch-sandbox.local}
+      SWITCH_RECON_DROP_DIR: /data/sftp-drop
+      SWITCH_SEED_ENABLED: ${SWITCH_SEED_ENABLED:-true}
+      OTEL_TRACING_ENABLED: ${OTEL_TRACING_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4318}
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./sftp-drop:/data/sftp-drop:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pg_data:

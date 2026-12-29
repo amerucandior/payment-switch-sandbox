@@ -1,0 +1,21 @@
+target/
+!.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+# Local environment and generated synthetic certificates
+.env
+.env.local
+certs/
+!certs/.gitkeep
+
+# Local SFTP drop runtime files
+sftp-drop/*.csv
+!sftp-drop/.gitkeep
+
+# IDE and OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+*.log
