@@ -50,8 +50,19 @@ management:
         http.server.requests: true
   tracing:
     enabled: ${OTEL_TRACING_ENABLED:false}
+    export:
+      otlp:
+        enabled: ${OTEL_TRACING_ENABLED:false}
     sampling:
       probability: 1.0
+  otlp:
+    metrics:
+      export:
+        enabled: ${OTEL_METRICS_EXPORT_ENABLED:false}
+  logging:
+    export:
+      otlp:
+        enabled: ${OTEL_LOGGING_EXPORT_ENABLED:false}
   opentelemetry:
     tracing:
       export:
