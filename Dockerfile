@@ -17,7 +17,8 @@ LABEL org.opencontainers.image.title="payment-switch-sandbox" \
       org.opencontainers.image.source="https://github.com/amerucandior/payment-switch-sandbox" \
       org.opencontainers.image.licenses="MIT"
 
-RUN addgroup -S -g 10001 switch \
+RUN apk upgrade --no-cache \
+    && addgroup -S -g 10001 switch \
     && adduser -S -u 10001 -G switch -H -s /sbin/nologin switch \
     && mkdir -p /data/sftp-drop /app \
     && chown -R 10001:10001 /data/sftp-drop /app
