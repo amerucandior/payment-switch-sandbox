@@ -1,6 +1,6 @@
 # Payment Switch Sandbox
 
-A public, 100% synthetic-data regulated payment switch reference implementation in **Java 25**, **Spring Boot 4.0.6**, **Spring Modulith 2.0.5**, **PostgreSQL 17**, **Flyway**, **OpenTelemetry**, and containerized **`grafana/k6`**.
+A public, 100% synthetic-data regulated payment switch reference implementation in **Java 25**, **Spring Boot 4.2.1**, **Spring Modulith 2.2.0**, **PostgreSQL 17**, **Flyway**, **OpenTelemetry**, and containerized **`grafana/k6`**.
 
 Built to demonstrate real payment-rail failure-mode engineering that CRUD payment demos omit:
 
