@@ -15,6 +15,19 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(docker)"
+    ignore:
+      # Dependabot Docker ignore.versions uses Gem::Requirement (no globs), so
+      # block the specific non-LTS JDK 27 tag directly; watch future JDK 27 bumps in review.
+      - dependency-name: "library/maven"
+        versions: ["3.10.2-eclipse-temurin-27-alpine"]
+
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(docker)"
 
   - package-ecosystem: "github-actions"
     directory: "/"
