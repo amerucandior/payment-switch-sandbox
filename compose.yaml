@@ -22,7 +22,7 @@ services:
       - pg_data:/var/lib/postgresql/data
 
   wiremock:
-    image: docker.io/wiremock/wiremock:3.13.0@sha256:8d9a0330e4de2f9e2035fc290df0a370ac7c2a92072a6c8752a42597310edb09
+    image: docker.io/wiremock/wiremock:3.13.3@sha256:69813a9bda7dc3b9761d009a93bc7ea1cd716d148eb0616572faba9b6cc079a3
     ports:
       - "8089:8080"
     read_only: true
