@@ -34,7 +34,7 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
-      - ./wiremock/mappings:/home/wiremock/mappings:ro
+      - ./wiremock/mappings:/home/wiremock/mappings:ro,Z
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/__admin/health || exit 1"]
       interval: 5s
@@ -75,7 +75,7 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
-      - ./sftp-drop:/data/sftp-drop:ro
+      - ./sftp-drop:/data/sftp-drop:ro,Z
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness || exit 1"]
       interval: 5s
@@ -112,7 +112,7 @@ services:
       - /tmp:rw,noexec,nosuid,size=64m
       - /prometheus:rw,noexec,nosuid,size=256m
     volumes:
-      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro,Z
     ports:
       - "9090:9090"
 
@@ -136,7 +136,7 @@ services:
       - /tmp:rw,noexec,nosuid,size=64m
       - /var/lib/grafana:rw,noexec,nosuid,size=128m
     volumes:
-      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro,Z
     ports:
       - "3000:3000"
 
